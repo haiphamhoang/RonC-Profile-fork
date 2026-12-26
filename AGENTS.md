@@ -35,6 +35,14 @@ CI (`.github/workflows/ci.yml`) runs lint plus pytest on Windows/macOS/Linux × 
 
 Run everything from the repo root: `profiles.json`, `camoufox_data/`, `logs/` and `.env` are resolved relative to the working directory.
 
+### Running tests without getting stuck
+
+- **Start narrow, then widen.** Run the test file(s) or `-k` selection that cover your change first, then the related test files. Run the whole suite only for cross-cutting changes, and always with a hard timeout (see below).
+- **Always bound a test run and log to a file.** For example: `timeout 180 .venv/bin/python -m pytest -q tests/test_core_manager.py > /tmp/pytest.log 2>&1; echo "rc=$?"`, then read `/tmp/pytest.log`. Do not pipe a long run into `tail -N` while it is running: that hides progress until the process exits, so a slow or stalled test looks the same as a healthy one. `.venv/bin/python` is the project interpreter when `.venv/` exists.
+- **Run slow browser/Playwright tests separately and with a timeout.** `tests/test_api_fuzz.py` takes over a minute even on its own; real-browser suites (`chrome_engine/tests/`, `tests/test_fury_phase2_e2e.py`, `tests/test_warming_live_chromium.py`, `tests/test_fury_windows_live.py`) need downloaded browsers and OS libraries. In a headless Linux container or sandbox they commonly fail or stall with missing libraries such as `libnspr4.so: cannot open shared object file`, Playwright `TargetClosedError`, or launch timeouts. That is an environment limitation: do not edit unrelated product code or tests to make them pass, and do not wait on them indefinitely.
+- **Treat a timeout as a signal, not a retry trigger.** If a run outlives its timeout, read the partial log and check what is still running (`pgrep -af 'pytest|playwright'`), then kill stragglers before continuing. Report which tests passed, failed, were skipped, or could not run because of the environment; never claim a suite passed when it timed out.
+- **Isolate scratch state.** Manual runs use a scratch `FOXPROFILE_DATA_DIR` / `FOXPROFILE_PROFILES_FILE`, never the live `camoufox_data/` or `profiles.json` of a running app. Remove temporary logs you created when done.
+
 ## Architecture
 
 **One `Container`, two front ends.** `src/core/container.py` lazily builds the services (`ProfileManager`, `BrowserLauncher`, `ProxyService`, `EventBus`). In desktop mode (`src/main.py`) the FastAPI app runs in a background thread of the same process as the Flet UI and shares that container. The UI calls services directly; API routes that mutate state call `event_bus.emit()` so the desktop UI refreshes. Server mode (`src/server.py`) builds the same container with no UI.
