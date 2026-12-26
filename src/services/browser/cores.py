@@ -397,11 +397,18 @@ def inspect_camoufox_profile_version(profile_dir: Path) -> str | None:
     Returns:
       - None ONLY when `profile_dir` is absent, empty, or contains exclusively regular
         non-symlink identity/session files (`IDENTITY_FILES` + `session.TABS_FILE` +
-        `session.LAUNCHER_DPR_FILE`).
+        `session.LAUNCHER_DPR_FILE`), optionally alongside root-level runtime lock
+        symlinks.
       - Normalized release version (e.g. `"158.0.1-beta.41"` or `"159.0-beta.48"`) when
         a regular non-symlink `compatibility.ini` carries a recognized `LastVersion`.
-    Raises ValueError for symlinks, browser data without a valid INI, unexpected files,
-    corrupt INIs, or unrecognized versions.
+
+    Root-level runtime lock symlinks (`_TRANSIENT_LOCKFILES`: Firefox's `lock`, Chromium's
+    `Singleton*`) are ignored and never followed. The browser creates them on launch and
+    an unclean exit can leave them behind, so treating them as profile corruption blocks
+    every relaunch. They are not removed here; the next browser launch handles them.
+
+    Raises ValueError for any other symlink, browser data without a valid INI, unexpected
+    files, corrupt INIs, or unrecognized versions.
     """
     from .fingerprint import IDENTITY_FILES
     from .session import LAUNCHER_DPR_FILE, TABS_FILE
@@ -417,6 +424,8 @@ def inspect_camoufox_profile_version(profile_dir: Path) -> str | None:
     entries = list(profile_dir.iterdir())
     for entry in entries:
         if entry.is_symlink():
+            if _is_transient_lock_symlink(entry):
+                continue
             raise ValueError(f"Profile contains symbolic link: {entry.name}")
 
     ini = profile_dir / "compatibility.ini"
@@ -438,11 +447,18 @@ def inspect_camoufox_profile_version(profile_dir: Path) -> str | None:
         return ver
 
     for entry in entries:
+        if _is_transient_lock_symlink(entry):
+            continue
         if not entry.is_file() or entry.name not in allowed_new_files:
             raise ValueError(
                 f"Profile contains browser data without a valid compatibility.ini ({entry.name})"
             )
     return None
+
+
+def _is_transient_lock_symlink(entry: Path) -> bool:
+    """True for a root-level runtime browser lock symlink; never dereferences it."""
+    return entry.name in _TRANSIENT_LOCKFILES and entry.is_symlink()
 
 
 def is_pending_camoufox_migration(profile_dir: Path, bound_core: str | None) -> bool:
@@ -496,25 +512,38 @@ def require_not_pending_camoufox_migration_by_name(
 
 
 def _compute_profile_tree_digest(source: Path) -> str:
-    """Compute deterministic SHA-256 matching backup_and_apply()'s snapshot rules."""
+    """Compute deterministic SHA-256 matching backup_and_apply()'s snapshot rules.
+
+    Root-level runtime lock symlinks are ignored like they are during version inspection:
+    a launch attempt can leave them behind, and backups never include them. They are
+    neither hashed (which would follow the link) nor rejected here.
+    """
     from ..profile.transfer import is_widevine_cdm_dir_name
 
     if source.is_symlink():
         raise CoreError("Cannot inspect a symlinked profile directory")
     for lock in _TRANSIENT_LOCKFILES:
         p = source / lock
+        if _is_transient_lock_symlink(p):
+            continue
         if p.exists() or p.is_symlink():
             raise CoreError("Browser lock artifact present; close and verify the profile first")
     file_hashes: dict[str, str] = {}
     if source.exists():
         for base, dirs, names in os.walk(source, followlinks=False):
+            at_root = Path(base) == source
             for item in dirs + names:
-                if (Path(base) / item).is_symlink():
+                entry = Path(base) / item
+                if entry.is_symlink():
+                    if at_root and _is_transient_lock_symlink(entry):
+                        continue
                     raise CoreError("Profile contains symbolic links; verification refused")
-            if Path(base) == source:
+            if at_root:
                 dirs[:] = [d for d in dirs if not is_widevine_cdm_dir_name(d)]
             for item in names:
-                if Path(base) == source and item in _PERSISTENT_LOCKFILES:
+                if at_root and (
+                    item in _PERSISTENT_LOCKFILES or _is_transient_lock_symlink(Path(base) / item)
+                ):
                     continue
                 p = Path(base) / item
                 if not p.is_file():

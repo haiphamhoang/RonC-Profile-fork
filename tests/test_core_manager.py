@@ -1409,6 +1409,97 @@ def test_camoufox_strict_provenance_and_stage_marker_mismatch(tmp_path, monkeypa
         cores.bound_executable("camoufox", cores.CAMOUFOX_VERSION)
 
 
+def test_camoufox_stale_lock_symlinks_do_not_block_version_or_launch(tmp_path, monkeypatch):
+    """Runtime lock symlinks left by an unclean browser exit are not profile corruption."""
+    _, _, data, _, _, _, _, exe_159 = _camoufox_test_env(tmp_path, monkeypatch)
+    pdir = data / "stale"
+    pdir.mkdir()
+    (pdir / "compatibility.ini").write_text("[Compatibility]\nLastVersion=159.0-beta.48_1/1\n")
+    (pdir / "prefs.js").write_text("browser data")
+    outside_ini = tmp_path / "elsewhere.ini"
+    outside_ini.write_text("[Compatibility]\nLastVersion=158.0.1-beta.41_1/1\n")
+    try:
+        (pdir / "lock").symlink_to("test-host:+424242")  # dangling: Firefox's PID is gone
+        (pdir / "SingletonLock").symlink_to("test-host-424243")
+        (pdir / "SingletonCookie").symlink_to("424243")
+        (pdir / "SingletonSocket").symlink_to(outside_ini)
+    except OSError:
+        pytest.skip("Symlinks unavailable")
+
+    # Runtime links are never dereferenced or used as version evidence.
+    assert not (pdir / "lock").exists()
+    assert cores.inspect_camoufox_profile_version(pdir) == cores.CAMOUFOX_VERSION
+
+    monkeypatch.setattr(
+        cores, "resolve_camoufox_executable", lambda **_: (exe_159, cores.CAMOUFOX_VERSION)
+    )
+    exe, pending = cores.resolve_camoufox_launch_target("stale", pdir, "")
+    assert exe == exe_159
+    assert pending is False
+
+    # Inspection is read-only: the stale links stay exactly as the browser left them.
+    assert (pdir / "lock").readlink() == Path("test-host:+424242")
+    assert (pdir / "SingletonSocket").readlink() == outside_ini
+    assert outside_ini.read_text() == "[Compatibility]\nLastVersion=158.0.1-beta.41_1/1\n"
+
+    # A fresh identity-only profile, or a directory with only a stale lock, is still new.
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    (fresh / "fingerprint.json").write_text("{}")
+    (fresh / "lock").symlink_to(outside_ini)
+    assert cores.inspect_camoufox_profile_version(fresh) is None
+    lock_only = tmp_path / "lock-only"
+    lock_only.mkdir()
+    (lock_only / "lock").symlink_to("test-host:+1")
+    assert cores.inspect_camoufox_profile_version(lock_only) is None
+
+    # Every other symlink is still rejected, including look-alike lock names.
+    for name in ("outside", "my-lock", "lock.db"):
+        (pdir / name).symlink_to(outside_ini)
+        with pytest.raises(ValueError, match=f"symbolic link: {name}"):
+            cores.inspect_camoufox_profile_version(pdir)
+        (pdir / name).unlink()
+
+
+def test_camoufox_pending_migration_digest_ignores_only_root_lock_symlinks(tmp_path):
+    pdir = tmp_path / "pending"
+    (pdir / "sub").mkdir(parents=True)
+    (pdir / "compatibility.ini").write_text("[Compatibility]\nLastVersion=158.0.1-beta.41_1/1\n")
+    (pdir / "prefs.js").write_text("browser data")
+    baseline = cores._compute_profile_tree_digest(pdir)
+
+    outside = tmp_path / "secret"
+    outside.write_text("not profile data")
+    try:
+        (pdir / "lock").symlink_to("test-host:+424242")
+        (pdir / "SingletonLock").symlink_to("test-host-424243")
+    except OSError:
+        pytest.skip("Symlinks unavailable")
+    (pdir / ".parentlock").write_bytes(b"persistent native lock")
+    assert cores._compute_profile_tree_digest(pdir) == baseline
+
+    # Non-lock symlinks at any depth are still refused.
+    (pdir / "outside").symlink_to(outside)
+    with pytest.raises(cores.CoreError, match="symbolic links"):
+        cores._compute_profile_tree_digest(pdir)
+    (pdir / "outside").unlink()
+    (pdir / "sub" / "lock").symlink_to(outside)
+    with pytest.raises(cores.CoreError, match="symbolic links"):
+        cores._compute_profile_tree_digest(pdir)
+    (pdir / "sub" / "lock").unlink()
+
+    # A regular file or directory named `lock` is not a runtime symlink: keep refusing it.
+    (pdir / "lock").unlink()
+    (pdir / "lock").write_text("not a symlink")
+    with pytest.raises(cores.CoreError, match="Browser lock artifact present"):
+        cores._compute_profile_tree_digest(pdir)
+    (pdir / "lock").unlink()
+    (pdir / "SingletonLock").unlink()
+    (pdir / "lock").mkdir()
+    with pytest.raises(cores.CoreError, match="Browser lock artifact present"):
+        cores._compute_profile_tree_digest(pdir)
+
+
 @pytest.mark.skipif(
     sys.platform == "win32",
     reason="Core apply/prune is blocked on Windows until backup ACL verification is supported",

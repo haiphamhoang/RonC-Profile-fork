@@ -13,6 +13,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Fixed
 
+- Camoufox profiles no longer fail to relaunch with `Unknown or corrupt Camoufox profile version: Profile contains symbolic link: lock` after the browser exits uncleanly. A stale Firefox `lock` symlink (or Chromium `SingletonLock` / `SingletonCookie` / `SingletonSocket`) at the profile root is now ignored by the version check and pending-migration digest instead of being treated as profile corruption. Links are never followed or removed, and every other symlink is still rejected; backup/apply still refuses any profile whose browser lock is present.
 - Camoufox engine on macOS (and every OS): profiles using an authenticated `socks5://` proxy no longer fail page navigation with `Error: Page.goto: NS_ERROR_CONNECTION_REFUSED`. Camoucat 0.5.12's persistent-context launch sends an unauthenticated context proxy over the authenticated launch proxy, so Juggler never receives the SOCKS5 credentials; the runner now hands them over through Camoucat's `camoufoxProxyAuth` context init script instead. HTTP proxies and unauthenticated SOCKS5 proxies are unchanged.
 
 ## 2.5.0 - 2026-12-22
