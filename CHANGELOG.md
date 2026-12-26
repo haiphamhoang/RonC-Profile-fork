@@ -11,6 +11,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - Added Docker deployment support: a `Dockerfile` on Debian 13 slim, `deploy/docker-entrypoint.sh`, `docker-compose.example.yml`, and a Docker Compose section in `docs/DEPLOY.md` / `docs/DEPLOY.vi.md`. The image downloads the pinned Camoucat browser into the `/data` volume on first start, keeping builds fast and the image small.
 - Added the `Docker image` GitHub Actions workflow, which builds the image on pull requests and publishes it to GHCR (`ghcr.io/chunganhhao/ronc-profile`) on pushes to `main` and `vX.Y.Z` tags.
 
+### Fixed
+
+- Camoufox engine on macOS (and every OS): profiles using an authenticated `socks5://` proxy no longer fail page navigation with `Error: Page.goto: NS_ERROR_CONNECTION_REFUSED`. Camoucat 0.5.12's persistent-context launch sends an unauthenticated context proxy over the authenticated launch proxy, so Juggler never receives the SOCKS5 credentials; the runner now hands them over through Camoucat's `camoufoxProxyAuth` context init script instead. HTTP proxies and unauthenticated SOCKS5 proxies are unchanged.
+
 ## 2.5.0 - 2026-12-22
 
 ### Added

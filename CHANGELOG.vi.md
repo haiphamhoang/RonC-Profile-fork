@@ -11,6 +11,10 @@
 - Bổ sung hỗ trợ triển khai bằng Docker: `Dockerfile` dựa trên Debian 13 slim, `deploy/docker-entrypoint.sh`, `docker-compose.example.yml`, và mục Docker Compose trong `docs/DEPLOY.md` / `docs/DEPLOY.vi.md`. Image tải bản Camoucat cố định vào volume `/data` ở lần khởi động đầu tiên để build nhanh và image gọn nhẹ.
 - Bổ sung workflow GitHub Actions `Docker image`, build image ở pull request và phát hành lên GHCR (`ghcr.io/chunganhhao/ronc-profile`) khi push lên `main` và các tag `vX.Y.Z`.
 
+### Sửa
+
+- Engine Camoufox trên macOS (và mọi hệ điều hành): profile dùng proxy `socks5://` có xác thực không còn lỗi điều hướng `Error: Page.goto: NS_ERROR_CONNECTION_REFUSED`. Bản khởi chạy persistent-context của Camoucat 0.5.12 gửi proxy context không có thông tin đăng nhập đè lên proxy launch đã xác thực, nên Juggler không nhận được thông tin SOCKS5; runner hiện chuyển chúng qua init script `camoufoxProxyAuth` của context. Proxy HTTP và SOCKS5 không xác thực giữ nguyên hành vi.
+
 ## 2.5.0 - 2026-12-22
 
 ### Thêm

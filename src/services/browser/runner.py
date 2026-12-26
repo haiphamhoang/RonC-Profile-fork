@@ -394,6 +394,48 @@ def _async_camoucat(**kwargs: Any) -> Any:
     return AsyncCamoucat(**kwargs)
 
 
+def persistent_socks5_auth(proxy_config: dict[str, str] | None) -> str | None:
+    """The SOCKS5 credential handoff Camoucat needs for a persistent context.
+
+    Camoucat 0.5.12 (camoucore 0.8.3) hands a launch's SOCKS5 username/password
+    to Juggler through CAMOU_PROXY_AUTH, but Playwright's persistent launch also
+    sends a stripped, unauthenticated Browser.setContextProxy. Juggler stores
+    that context proxy over the authenticated browser proxy, so pages go out
+    without credentials and the proxy refuses (NS_ERROR_CONNECTION_REFUSED).
+    A context-level ``camoufoxProxyAuth`` init script is Camoucat's other
+    supported handoff; Juggler consumes it and it never reaches a page. Returns
+    that script for an authenticated socks5:// proxy, else None.
+    """
+    if not proxy_config:
+        return None
+    try:
+        from camoucat.ip import proxy_auth_init_script, socks5_auth
+    except ImportError:
+        return None
+    # Playwright itself cannot install these credentials, so Camoucat strips them
+    # from the launch proxy and keeps them for Juggler only.
+    _bare, auth = socks5_auth(dict(proxy_config))
+    if not auth:
+        return None
+    return proxy_auth_init_script(auth)
+
+
+async def _attach_proxy_auth_to_persistent_context(context: Any, proxy_config: dict | None) -> None:
+    """Give a persistent Camoucat context the SOCKS5 credentials it needs (see above)."""
+    script = persistent_socks5_auth(proxy_config)
+    if not script:
+        return
+    add_init_script = getattr(context, "add_init_script", None)
+    if not callable(add_init_script):
+        return
+    try:
+        await add_init_script(script=script)
+    except Exception as exc:  # noqa: BLE001 - a failed handoff must not hide the launch error
+        _safe_print(
+            f"Proxy auth init script failed: {type(exc).__name__}: {_compact_error(exc, 160)}"
+        )
+
+
 def exit_ip(proxy_str: str) -> str:
     """The exit IP Camoucat's geoip should use, looked up with DNS through the proxy.
 
@@ -970,6 +1012,10 @@ async def run_browser(
             # Time entry only: the browser context stays open for the session.
             with launch_stage("browser_start"):
                 context = await stack.enter_async_context(_async_camoucat(**launch_config))
+            # Persistent Camoucat launches lose socks5:// credentials to the
+            # unauthenticated context proxy Playwright sets over the launch one;
+            # hand them to Juggler through the context's init script instead.
+            await _attach_proxy_auth_to_persistent_context(context, proxy_config)
             if dpr_pin_action is not None:
                 _write_pinned_dpr(profile_dir, dpr_pin_action or None)
             if pending_migration:

@@ -1617,6 +1617,8 @@ async def run_camoufox_case(
         }
         if proxy_cfg := _parse_proxy_for_camoucat(proxy):
             launch_config["proxy"] = proxy_cfg
+        else:
+            proxy_cfg = None
         compact_pin: str | None = None
         if not headless:
             compact_pin = camou_runner._apply_compact_camoufox_window(launch_config, fp, case_id)
@@ -1634,6 +1636,7 @@ async def run_camoufox_case(
 
         probe_server.reset()
         async with AsyncCamoucat(**launch_config) as context:
+            await camou_runner._attach_proxy_auth_to_persistent_context(context, proxy_cfg)
             if pin_action is not None:
                 camou_runner._write_pinned_dpr(tmp, pin_action or None)
             page = context.pages[0] if context.pages else await context.new_page()
