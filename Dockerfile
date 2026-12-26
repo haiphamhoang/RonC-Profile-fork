@@ -96,7 +96,8 @@ RUN groupadd --gid 1000 ronc \
     && chown -R ronc:ronc /data
 
 COPY deploy/docker-entrypoint.sh /usr/local/bin/ronc-profile-entrypoint
-RUN chmod 0755 /usr/local/bin/ronc-profile-entrypoint
+COPY deploy/clean-profile-locks.sh /usr/local/bin/clean-profile-locks.sh
+RUN chmod 0755 /usr/local/bin/ronc-profile-entrypoint /usr/local/bin/clean-profile-locks.sh
 
 # camoucat fetch installs fpgen's model into fpgen/data inside site-packages;
 # let the runtime user own that data directory, not the rest of the package.

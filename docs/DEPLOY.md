@@ -32,6 +32,24 @@ Prebuilt images are published to GHCR by the `Docker image` workflow: `:latest` 
 
 Follow the logs with `docker compose logs -f`. The `ronc-data` volume survives rebuilds and `docker compose down`, while `docker compose down -v` deletes profiles and the browser cache; restarts reuse the cached browser. To use a host directory instead, change the volume line to `./data:/data` and run `mkdir -p data && chown -R 1000:1000 data` first.
 
+### Browser profile locks after a restart
+
+When a container is killed or rolled out, Chromium can leave `SingletonLock -> <old-hostname>-<pid>` (plus `SingletonCookie` and `SingletonSocket`) in `/data/camoufox_data/<profile>`. After a restart the container has a new hostname, so Chromium fails to launch the profile (exit code 21, `Profile in use` / `on another computer`). Firefox can similarly leave a stale `lock` symlink.
+
+The Docker entrypoint now recovers automatically before the API starts:
+
+1. It takes an exclusive `flock` on `$FOXPROFILE_DATA_DIR/.ronc-profile-owner.lock` and keeps it for the container's lifetime.
+2. As the sole owner, it removes only the browser runtime **symlinks** `SingletonLock`, `SingletonCookie`, `SingletonSocket` (Chromium/Fury) and `lock` (Firefox/Camoufox) at the root of each profile directory. It doesn't follow links or touch profile data, regular files named like a lock, `.parentlock`, or reserved in-progress import/delete/rename directories.
+3. It then starts the app and lets it launch profiles normally; no manual `rm` is needed after a pod restart.
+
+**Keep one running container per profile data root.** Do not scale the service to multiple replicas or mount `ronc-data` into another live container. A second container started on the same root is refused with `profile data root ... is held by another running container` until the first one exits. In Kubernetes use `strategy.type: Recreate` (or a `ReadWriteOncePod` PVC) and one replica; during a rolling update the new pod may retry until the old pod releases the lock. The lock is released by the kernel even if the container is force-killed. This startup sweep only clears stale locks; it does not automatically relaunch profiles that were closed before the restart.
+
+To check the boot logs after `docker compose up -d`:
+
+```bash
+docker compose logs | grep -E '\[entrypoint\]|\[profile-locks\]'
+```
+
 ## Option B — Native install (systemd)
 
 ### 1. System Packages and Dedicated User

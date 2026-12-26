@@ -13,6 +13,7 @@
 
 ### Sửa
 
+- Docker khi khởi động giờ giữ quyền sở hữu độc quyền thư mục gốc dữ liệu profile và xóa các symlink runtime cũ của Chromium/Fury (`SingletonLock`, `SingletonCookie`, `SingletonSocket`) và Firefox/Camoufox (`lock`) trong từng profile trước khi ứng dụng chạy. Pod có hostname mới không còn lỗi mở lại profile sau khi tắt không sạch. Chỉ symlink bị xóa; dữ liệu profile, tệp thường và `.parentlock` bền vững được giữ nguyên. Container thứ hai gắn cùng thư mục dữ liệu profile bị từ chối khi container đầu vẫn đang chạy.
 - Profile Camoufox không còn lỗi mở lại `Unknown or corrupt Camoufox profile version: Profile contains symbolic link: lock` sau khi trình duyệt thoát không sạch. Symlink khóa `lock` cũ của Firefox (hoặc `SingletonLock` / `SingletonCookie` / `SingletonSocket` của Chromium) ở thư mục gốc profile được bỏ qua khi kiểm tra phiên bản và tính digest cho migration đang chờ, thay vì bị coi là dữ liệu profile hỏng. Liên kết không bị đi theo hay xóa, mọi symlink khác vẫn bị từ chối, và backup/apply vẫn từ chối profile còn khóa trình duyệt.
 - Engine Camoufox trên macOS (và mọi hệ điều hành): profile dùng proxy `socks5://` có xác thực không còn lỗi điều hướng `Error: Page.goto: NS_ERROR_CONNECTION_REFUSED`. Bản khởi chạy persistent-context của Camoucat 0.5.12 gửi proxy context không có thông tin đăng nhập đè lên proxy launch đã xác thực, nên Juggler không nhận được thông tin SOCKS5; runner hiện chuyển chúng qua init script `camoufoxProxyAuth` của context. Proxy HTTP và SOCKS5 không xác thực giữ nguyên hành vi.
 

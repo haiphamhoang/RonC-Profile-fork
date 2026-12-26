@@ -32,6 +32,23 @@ Image dựng sẵn được workflow `Docker image` phát hành lên GHCR: `:lat
 
 Xem log bằng `docker compose logs -f`. Volume `ronc-data` vẫn còn sau khi build lại và sau `docker compose down`; còn `docker compose down -v` sẽ xóa profile và cache trình duyệt, còn khởi động lại thì dùng lại bản trình duyệt đã cache. Nếu muốn dùng thư mục trên host thay cho volume, đổi dòng volume thành `./data:/data` và chạy trước `mkdir -p data && chown -R 1000:1000 data`.
 
+### Khóa profile trình duyệt sau khi khởi động lại
+
+Khi container bị kill hoặc rollout, Chromium có thể để lại `SingletonLock -> <tên-host-cũ>-<pid>` (cùng `SingletonCookie` và `SingletonSocket`) trong `/data/camoufox_data/<profile>`. Sau khi khởi động lại container nhận hostname mới, nên Chromium báo `Profile in use` / `on another computer` và không mở được profile (exit code 21). Firefox cũng có thể để lại symlink `lock` cũ.
+
+Entrypoint Docker giờ tự khắc phục trước khi API chạy:
+
+1. Giữ `flock` độc quyền trên `$FOXPROFILE_DATA_DIR/.ronc-profile-owner.lock` suốt vòng đời container.
+2. Khi đã là chủ sở hữu duy nhất, entrypoint chỉ xóa các **symlink** runtime `SingletonLock`, `SingletonCookie`, `SingletonSocket` (Chromium/Fury) và `lock` (Firefox/Camoufox) ở thư mục gốc của từng profile. Nó không đi theo liên kết, không sửa dữ liệu profile, không xóa tệp thường trùng tên khóa, `.parentlock`, hay các thư mục import/xóa/đổi tên đang dở. Sau đó ứng dụng khởi động và mở profile như bình thường; không cần chạy tay `rm` sau mỗi lần pod restart.
+
+**Chỉ chạy một container cho mỗi thư mục dữ liệu profile.** Không scale nhiều replica hoặc gắn `ronc-data` vào một container khác đang chạy. Container thứ hai dùng cùng thư mục sẽ bị từ chối với thông báo `profile data root ... is held by another running container` cho đến khi container đầu thoát. Trên Kubernetes dùng `strategy.type: Recreate` (hoặc PVC `ReadWriteOncePod`) và một replica; khi rolling update, pod mới có thể bị từ chối và thử lại cho đến khi pod cũ nhả khóa. Kernel tự nhả khóa ngay cả khi container bị force-kill. Bước dọn dẹp lúc khởi động này chỉ xóa khóa cũ, không tự mở lại các profile đã đóng trước khi restart.
+
+Kiểm tra log khởi động sau `docker compose up -d`:
+
+```bash
+docker compose logs | grep -E '\[entrypoint\]|\[profile-locks\]'
+```
+
 ## Cách B — Cài native (systemd)
 
 ### 1. Gói hệ thống và user riêng
